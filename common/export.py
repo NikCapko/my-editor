@@ -1,0 +1,427 @@
+"""Экспорт текста в PDF и EPUB.
+
+Режимы:
+  * ``text_b is None`` — одна колонка (однопанельный редактор);
+  * ``text_b`` задан — параллельный текст, вёрстка ``table`` или
+    ``interlinear`` (две панели).
+"""
+
+from __future__ import annotations
+
+import html
+import re
+import zipfile
+from pathlib import Path
+from xml.sax.saxutils import escape as xml_escape
+
+
+# ---------------------------------------------------------------------------
+# Абзацы и Markdown
+# ---------------------------------------------------------------------------
+
+
+def split_paragraphs(text: str) -> list[str]:
+    """Делит текст на абзацы по пустым строкам."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    paras: list[str] = []
+    buf: list[str] = []
+    for line in lines:
+        if line.strip() == "":
+            if buf:
+                paras.append("\n".join(buf))
+                buf = []
+        else:
+            buf.append(line)
+    if buf:
+        paras.append("\n".join(buf))
+    return paras
+
+
+def pair_paragraphs(en_text: str, ru_text: str) -> list[tuple[str, str]]:
+    en = split_paragraphs(en_text)
+    ru = split_paragraphs(ru_text)
+    n = max(len(en), len(ru))
+    pairs = []
+    for i in range(n):
+        a = en[i] if i < len(en) else ""
+        b = ru[i] if i < len(ru) else ""
+        pairs.append((a, b))
+    return pairs
+
+
+def strip_md_light(text: str) -> str:
+    """Лёгкая очистка markdown для plain/PDF (заголовки, ** * `)."""
+    t = text
+    t = re.sub(r"^#{1,6}\s+", "", t, flags=re.M)
+    t = re.sub(r"\*\*(.+?)\*\*", r"\1", t)
+    t = re.sub(r"(?<!\*)\*([^*]+?)\*(?!\*)", r"\1", t)
+    t = re.sub(r"`([^`]+)`", r"\1", t)
+    t = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", t)
+    return t
+
+
+def is_heading(text: str) -> bool:
+    """Проверяет, является ли абзац заголовком Markdown."""
+    return bool(re.match(r"^#{1,6}\s+", text.strip()))
+
+
+def _find_font() -> tuple[str, str]:
+    """Возвращает (regular, bold) пути к TTF с кириллицей."""
+    candidates = [
+        (
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        ),
+        (
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        ),
+        (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        ),
+    ]
+    for reg, bold in candidates:
+        if Path(reg).exists() and Path(bold).exists():
+            return reg, bold
+    return "", ""
+
+
+def _register_fonts() -> tuple[str, str]:
+    """Зарегистрировать TTF в reportlab и вернуть имена (regular, bold)."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    reg, bold = _find_font()
+    if not reg:
+        return "Helvetica", "Helvetica-Bold"
+    pdfmetrics.registerFont(TTFont("DejaVu", reg))
+    pdfmetrics.registerFont(TTFont("DejaVu-Bold", bold))
+    return "DejaVu", "DejaVu-Bold"
+
+
+# ---------------------------------------------------------------------------
+# PDF (reportlab)
+# ---------------------------------------------------------------------------
+
+
+def export_pdf(
+    path: str | Path,
+    text: str,
+    text_b: str | None = None,
+    layout: str = "table",
+    title: str = "Document",
+) -> None:
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER, TA_LEFT
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.platypus import (
+        KeepTogether,
+        Paragraph,
+        SimpleDocTemplate,
+        Spacer,
+        Table,
+        TableStyle,
+    )
+
+    path = Path(path)
+    font_name, font_bold = _register_fonts()
+    styles = getSampleStyleSheet()
+
+    title_style = ParagraphStyle(
+        "TitleDoc",
+        parent=styles["Title"],
+        fontName=font_bold,
+        fontSize=14 if text_b is not None else 16,
+        spaceAfter=12,
+        alignment=TA_CENTER if text_b is None else 0,
+    )
+
+    def p_factory(style):
+        def make(value: str) -> Paragraph:
+            safe = html.escape(strip_md_light(value)).replace("\n", "<br/>")
+            return Paragraph(safe or "—", style)
+
+        return make
+
+    doc = SimpleDocTemplate(
+        str(path),
+        pagesize=A4,
+        leftMargin=0,
+        rightMargin=0,
+        topMargin=0,
+        bottomMargin=0,
+        title=title,
+    )
+    story = [Paragraph(html.escape(title), title_style), Spacer(1, 6)]
+
+    if text_b is None:
+        heading_style = ParagraphStyle(
+            "Heading",
+            parent=styles["Normal"],
+            fontName=font_bold,
+            fontSize=14,
+            leading=18,
+            spaceBefore=12,
+            spaceAfter=6,
+            textColor=colors.HexColor("#333333"),
+        )
+        body_style = ParagraphStyle(
+            "Body",
+            parent=styles["Normal"],
+            fontName=font_name,
+            fontSize=11,
+            leading=16,
+            spaceAfter=6,
+            alignment=TA_LEFT,
+        )
+        p_body = p_factory(body_style)
+        p_heading = p_factory(heading_style)
+        for para in split_paragraphs(text):
+            story.append(p_heading(para) if is_heading(para) else p_body(para))
+        doc.build(story)
+        return
+
+    pairs = pair_paragraphs(text, text_b)
+    cell_style = ParagraphStyle(
+        "Cell",
+        parent=styles["Normal"],
+        fontName=font_name,
+        fontSize=9,
+        leading=12,
+        alignment=TA_LEFT,
+    )
+    head_style = ParagraphStyle(
+        "Head",
+        parent=styles["Normal"],
+        fontName=font_bold,
+        fontSize=10,
+        leading=13,
+    )
+    en_block = ParagraphStyle(
+        "EnBlock",
+        parent=styles["Normal"],
+        fontName=font_name,
+        fontSize=10,
+        leading=13,
+        textColor=colors.HexColor("#1a73e8"),
+        spaceAfter=2,
+    )
+    ru_block = ParagraphStyle(
+        "RuBlock",
+        parent=styles["Normal"],
+        fontName=font_name,
+        fontSize=10,
+        leading=13,
+        textColor=colors.HexColor("#188038"),
+        spaceAfter=10,
+    )
+    p_cell = p_factory(cell_style)
+    p_en = p_factory(en_block)
+    p_ru = p_factory(ru_block)
+
+    if layout == "table":
+        data = [
+            [
+                Paragraph("Оригинал", head_style),
+                Paragraph("Перевод", head_style),
+            ]
+        ]
+        for en, ru in pairs:
+            data.append([p_cell(en), p_cell(ru)])
+
+        table = Table(data, colWidths=[270, 270])
+        table.setStyle(
+            TableStyle(
+                [
+                    ("FONTNAME", (0, 0), (-1, -1), font_name),
+                    ("FONTSIZE", (0, 0), (-1, -1), 9),
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.grey),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
+                    ("ALIGN", (0, 0), (-1, -1), "LEFT"),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.black),
+                ]
+            )
+        )
+        story.append(table)
+    else:
+        for en, ru in pairs:
+            story.append(KeepTogether([p_en(en), p_ru(ru)]))
+
+    doc.build(story)
+
+
+# ---------------------------------------------------------------------------
+# EPUB (zip + XHTML, без внешних зависимостей)
+# ---------------------------------------------------------------------------
+
+
+def _xhtml_escape(text: str) -> str:
+    return xml_escape(strip_md_light(text)).replace("\n", "<br/>")
+
+
+def _format_epub_para(text: str) -> str:
+    safe = _xhtml_escape(text)
+    if is_heading(text):
+        return f"<h2>{safe or '—'}</h2>"
+    return f"<p>{safe or '—'}</p>"
+
+
+def _write_epub(path: Path, body: str, css: str, title: str, book_prefix: str) -> None:
+    book_id = book_prefix + "-" + re.sub(r"[^a-zA-Z0-9]+", "-", title)[:40]
+
+    chapter = f"""<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ru">
+<head>
+  <meta charset="utf-8"/>
+  <title>{xml_escape(title)}</title>
+  <link rel="stylesheet" type="text/css" href="style.css"/>
+</head>
+<body>
+{body}
+</body>
+</html>
+"""
+
+    content_opf = f"""<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="BookId">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="BookId">{xml_escape(book_id)}</dc:identifier>
+    <dc:title>{xml_escape(title)}</dc:title>
+    <dc:language>ru</dc:language>
+    <meta property="dcterms:modified">2024-01-01T00:00:00Z</meta>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+    <item id="css" href="style.css" media-type="text/css"/>
+  </manifest>
+  <spine>
+    <itemref idref="chapter"/>
+  </spine>
+</package>
+"""
+
+    nav = f"""<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ru">
+<head><title>Nav</title></head>
+<body>
+  <nav epub:type="toc">
+    <ol><li><a href="chapter.xhtml">{xml_escape(title)}</a></li></ol>
+  </nav>
+</body>
+</html>
+"""
+
+    container = """<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>
+"""
+
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+        zf.writestr("META-INF/container.xml", container)
+        zf.writestr("OEBPS/content.opf", content_opf)
+        zf.writestr("OEBPS/nav.xhtml", nav)
+        zf.writestr("OEBPS/chapter.xhtml", chapter)
+        zf.writestr("OEBPS/style.css", css)
+
+
+def export_epub(
+    path: str | Path,
+    text: str,
+    text_b: str | None = None,
+    layout: str = "table",
+    title: str = "Document",
+) -> None:
+    path = Path(path)
+
+    if text_b is None:
+        blocks = [_format_epub_para(p) for p in split_paragraphs(text)]
+        body = f"<h1>{xml_escape(title)}</h1>\n" + "\n".join(blocks)
+        css = """
+body { font-family: serif; line-height: 1.6; padding: 1em; color: #111; }
+h1 { font-size: 1.6em; text-align: center; margin-bottom: 1.5em; }
+h2 { font-size: 1.3em; margin-top: 1.5em; margin-bottom: 0.5em; color: #333; }
+p { margin-bottom: 1em; text-align: justify; }
+"""
+        _write_epub(path, body, css, title, "doc")
+        return
+
+    pairs = pair_paragraphs(text, text_b)
+    if layout == "table":
+        rows = []
+        for en, ru in pairs:
+            rows.append(
+                "<tr>"
+                f"<td class='en'>{_xhtml_escape(en) or '—'}</td>"
+                f"<td class='ru'>{_xhtml_escape(ru) or '—'}</td>"
+                "</tr>"
+            )
+        body = (
+            f"<h1>{xml_escape(title)}</h1>\n"
+            "<table>\n"
+            "<thead><tr><th>Original</th><th>Translation</th></tr></thead>\n"
+            "<tbody>\n" + "\n".join(rows) + "\n</tbody></table>"
+        )
+        css = """
+table { width: 100%; border-collapse: collapse; }
+th, td { border: 1px solid #bbb; padding: 0.4em 0.5em; vertical-align: top; width: 50%; }
+th { background: #e8eaed; }
+tr:nth-child(even) td { background: #f8f9fa; }
+.en { color: #1a73e8; }
+.ru { color: #188038; }
+h1 { font-size: 1.4em; }
+"""
+    else:
+        blocks = []
+        for en, ru in pairs:
+            blocks.append(
+                "<div class='pair'>"
+                f"<p class='en'>{_xhtml_escape(en) or '—'}</p>"
+                f"<p class='ru'>{_xhtml_escape(ru) or '—'}</p>"
+                "</div>"
+            )
+        body = f"<h1>{xml_escape(title)}</h1>\n" + "\n".join(blocks)
+        css = """
+.pair { margin-bottom: 1.2em; padding-bottom: 0.6em; border-bottom: 1px solid #e0e0e0; }
+.en { color: #1a73e8; margin: 0 0 0.3em 0; }
+.ru { color: #188038; margin: 0; }
+h1 { font-size: 1.4em; }
+"""
+    _write_epub(path, body, css, title, "parallel")
+
+
+# ---------------------------------------------------------------------------
+# Главный интерфейс
+# ---------------------------------------------------------------------------
+
+
+def export_file(
+    path: str | Path,
+    text: str,
+    text_b: str | None = None,
+    layout: str = "table",
+    title: str = "Document",
+) -> None:
+    """Экспорт в PDF/EPUB по расширению файла.
+
+    ``text_b is None`` — одна колонка; иначе параллельный текст.
+    """
+    path = Path(path)
+    suffix = path.suffix.lower()
+    if suffix == ".pdf":
+        export_pdf(path, text, text_b, layout=layout, title=title)
+    elif suffix == ".epub":
+        export_epub(path, text, text_b, layout=layout, title=title)
+    else:
+        raise ValueError(
+            f"Неподдерживаемый формат: {suffix}. Используйте .pdf или .epub"
+        )
