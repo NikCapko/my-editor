@@ -4,6 +4,7 @@
 Оба приложения живут в одном репозитории и используют общий пакет ``common``.
 Скрипт выбирает, какое из них собрать, через ``--app``:
 
+    python build.py                   # интерактивный выбор приложения
     python build.py --app md          # Markdown Editor
     python build.py --app parallel    # Parallel Editor
 
@@ -194,6 +195,34 @@ def _pyinstaller_command(cfg: AppConfig, onefile: bool, clean: bool) -> list[str
     return cmd
 
 
+def _choose_app() -> str:
+    """Спросить у пользователя, какое приложение собирать."""
+    keys = sorted(APPS)
+    if not sys.stdin.isatty():
+        # Неинтерактивный запуск (CI, пайпы) — сохраняем прежнее поведение.
+        print(f"--app не указан, собираем {APPS['md'].description} (md).")
+        return "md"
+
+    print("Какое приложение собрать?")
+    for index, key in enumerate(keys, start=1):
+        print(f"  {index}. {APPS[key].description} ({key})")
+
+    while True:
+        try:
+            answer = input("Введите номер или название [1]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            raise SystemExit(1)
+
+        if not answer:
+            return keys[0]
+        if answer in keys:
+            return answer
+        if answer.isdigit() and 1 <= int(answer) <= len(keys):
+            return keys[int(answer) - 1]
+        print(f"Не понял «{answer}». Введите номер от 1 до {len(keys)} или {', '.join(keys)}.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Сборка Markdown Editor / Parallel Editor"
@@ -201,8 +230,9 @@ def main() -> None:
     parser.add_argument(
         "--app",
         choices=sorted(APPS),
-        default="md",
-        help="какое приложение собирать (md или parallel); по умолчанию md",
+        default=None,
+        help="какое приложение собирать (md или parallel); "
+        "если не указано — спросим интерактивно",
     )
     parser.add_argument(
         "--onefile",
@@ -216,7 +246,8 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    cfg = APPS[args.app]
+    app_key = args.app or _choose_app()
+    cfg = APPS[app_key]
     _check_pyinstaller()
 
     cmd = _pyinstaller_command(cfg, args.onefile, not args.no_clean)
