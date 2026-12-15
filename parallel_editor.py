@@ -704,8 +704,24 @@ class ParallelEditor(QMainWindow):
             )
             return None
 
-    def _find_browser(self, service: str) -> str | None:
-        """Путь к браузеру: google → chrome, yandex → yandex-browser."""
+    def _find_browser(self, service: str) -> list[str] | None:
+        """Команда запуска браузера: google → Chrome, yandex → Yandex Browser.
+
+        В macOS браузеры — это .app-пакеты, запускаемые через ``open -a``,
+        поэтому пути к исполняемым файлам из Linux здесь не подходят.
+        """
+        if sys.platform == "darwin":
+            if service == "google":
+                apps = ["Google Chrome", "Chromium"]
+            else:
+                apps = ["Yandex Browser", "Yandex"]
+            for app_name in apps:
+                for base in (Path("/Applications"), Path.home() / "Applications"):
+                    app = base / f"{app_name}.app"
+                    if app.is_dir():
+                        return ["open", "-a", str(app)]
+            return None
+
         if service == "google":
             candidates = [
                 "google-chrome-stable",
@@ -721,7 +737,7 @@ class ParallelEditor(QMainWindow):
         for name in candidates:
             path = shutil.which(name)
             if path:
-                return path
+                return [path]
         return None
 
     def _open_in_translator(self, service: str) -> None:
@@ -733,21 +749,33 @@ class ParallelEditor(QMainWindow):
         label = "Google Chrome" if service == "google" else "Yandex Browser"
         if browser is None:
             if service == "google":
-                msg = (
-                    "Не найден google-chrome-stable (или google-chrome / chromium).\n"
-                    "Установите Google Chrome."
-                )
+                if sys.platform == "darwin":
+                    msg = (
+                        "Не найден Google Chrome (или Chromium) в /Applications.\n"
+                        "Установите Google Chrome."
+                    )
+                else:
+                    msg = (
+                        "Не найден google-chrome-stable (или google-chrome / chromium).\n"
+                        "Установите Google Chrome."
+                    )
             else:
-                msg = (
-                    "Не найден yandex-browser-stable (или yandex-browser).\n"
-                    "Установите Yandex Browser."
-                )
+                if sys.platform == "darwin":
+                    msg = (
+                        "Не найден Yandex Browser в /Applications.\n"
+                        "Установите Yandex Browser."
+                    )
+                else:
+                    msg = (
+                        "Не найден yandex-browser-stable (или yandex-browser).\n"
+                        "Установите Yandex Browser."
+                    )
             QMessageBox.warning(self, "Перевод", msg)
             return
         file_url = en_path.resolve().as_uri()
         try:
             subprocess.Popen(
-                [browser, file_url],
+                [*browser, file_url],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
