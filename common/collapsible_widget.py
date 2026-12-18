@@ -237,7 +237,7 @@ class CollapsibleWidget(QWidget):
         # Загрузить состояние из настроек
         if settings_key:
             self._expanded = bool(
-                QSettings().value(f"ui/{settings_key}_expanded", True)
+                QSettings().value(f"ui/{settings_key}_expanded", True, type=bool)
             )
             self._update_visuals()
 

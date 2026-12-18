@@ -120,13 +120,13 @@ class StructurePanel(QWidget):
         """Загрузить фильтры из настроек."""
         settings = QSettings()
         self.cb_empty.setChecked(
-            bool(settings.value("ui/structure_filter_empty", True))
+            bool(settings.value("ui/structure_filter_empty", True, type=bool))
         )
         self.cb_mismatch.setChecked(
-            bool(settings.value("ui/structure_filter_mismatch", True))
+            bool(settings.value("ui/structure_filter_mismatch", True, type=bool))
         )
         self.cb_length.setChecked(
-            bool(settings.value("ui/structure_filter_length", True))
+            bool(settings.value("ui/structure_filter_length", True, type=bool))
         )
 
     def _save_filters(self) -> None:
