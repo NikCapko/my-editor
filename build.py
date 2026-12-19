@@ -74,7 +74,7 @@ APPS: dict[str, AppConfig] = {
         app_name="MetadataEditor",
         bundle_id="com.paralline.metadata-editor",
         entry="metadata_editor.py",
-        icon_png="icon/full-icon.png",
+        icon_png="icon/metadata_editor.png",
         icon_ico="icon/metadata_editor.ico",
         description="Metadata Editor",
     ),

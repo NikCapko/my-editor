@@ -76,7 +76,7 @@ echo "==> Иконки"
 mkdir -p "$ICONDIR"
 install -m 0644 icon/mdeditor.png "$ICONDIR/md_editor_qt.png"
 install -m 0644 icon/parallel_editor.png "$ICONDIR/paraline_qt.png"
-install -m 0644 icon/full-icon.png "$ICONDIR/metadata_editor_qt.png"
+install -m 0644 icon/metadata_editor.png "$ICONDIR/metadata_editor_qt.png"
 
 echo "==> Ярлыки (.desktop)"
 mkdir -p "$APPSDIR"
