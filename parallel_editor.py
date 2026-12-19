@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 import shutil
 import subprocess
 import sys
@@ -166,8 +165,12 @@ class ParallelEditor(QMainWindow):
         self.editors = [self.left_editor, self.right_editor]
         self.left_editor.paragraph_clicked.connect(self._sync_paragraph)
         self.right_editor.paragraph_clicked.connect(self._sync_paragraph)
-        self.left_editor.textChanged.connect(lambda: self._on_text_changed("en"))
-        self.right_editor.textChanged.connect(lambda: self._on_text_changed("ru"))
+        self.left_editor.document().contentsChange.connect(
+            lambda *_args: self._on_text_changed("en")
+        )
+        self.right_editor.document().contentsChange.connect(
+            lambda *_args: self._on_text_changed("ru")
+        )
         self.left_editor.document().modificationChanged.connect(
             self._on_document_modified
         )
@@ -204,9 +207,13 @@ class ParallelEditor(QMainWindow):
         self.cursor_label.setStyleSheet("padding: 0 8px;")
         self.statusBar().addPermanentWidget(self.cursor_label)
 
-        self.left_editor.textChanged.connect(self._schedule_stats_update)
-        self.right_editor.textChanged.connect(self._schedule_stats_update)
-        self.left_editor.cursorPositionChanged.connect(self._schedule_stats_update)
+        self.left_editor.document().contentsChange.connect(
+            self._schedule_stats_update
+        )
+        self.right_editor.document().contentsChange.connect(
+            self._schedule_stats_update
+        )
+        self.left_editor.cursorPositionChanged.connect(self._update_cursor_position)
         self.right_editor.cursorPositionChanged.connect(self._update_cursor_position)
 
         for editor in (self.left_editor, self.right_editor):
@@ -241,8 +248,12 @@ class ParallelEditor(QMainWindow):
         self.structure_status = QLabel("✓ Структура проверена")
         self.structure_status.setStyleSheet("color: #188038; padding: 4px;")
 
-        self.left_editor.textChanged.connect(self._schedule_structure_check)
-        self.right_editor.textChanged.connect(self._schedule_structure_check)
+        self.left_editor.document().contentsChange.connect(
+            self._schedule_structure_check
+        )
+        self.right_editor.document().contentsChange.connect(
+            self._schedule_structure_check
+        )
 
         structure_box = QGroupBox("Проверка структуры")
         structure_layout = QVBoxLayout(structure_box)
@@ -261,14 +272,59 @@ class ParallelEditor(QMainWindow):
 
     # --- Статистика ---------------------------------------------------
 
+    def _schedule_stats_update(self, *_args) -> None:
+        self._stats_timer.start()
+
     @staticmethod
     def _count_words(text: str) -> int:
-        if not text.strip():
-            return 0
-        return len(re.findall(r"\b\w+\b", text))
+        return len(text.split())
 
-    def _schedule_stats_update(self) -> None:
-        self._stats_timer.start()
+    @staticmethod
+    def _count_paragraphs(text: str) -> int:
+        """Число непустых абзацев (заголовок — отдельный абзац)."""
+        count = 0
+        in_paragraph = False
+        in_code_block = False
+        for line in text.split("\n"):
+            if line.startswith("```"):
+                if in_code_block:
+                    if in_paragraph:
+                        count += 1
+                    in_paragraph = False
+                    in_code_block = False
+                else:
+                    if in_paragraph:
+                        count += 1
+                    in_paragraph = True
+                    in_code_block = True
+                continue
+            if in_code_block:
+                in_paragraph = True
+                continue
+            if not line.strip():
+                if in_paragraph:
+                    count += 1
+                in_paragraph = False
+                continue
+            if line.startswith("#"):
+                hashes = len(line) - len(line.lstrip("#"))
+                is_heading = (
+                    1 <= hashes <= 6
+                    and len(line) > hashes
+                    and line[hashes].isspace()
+                )
+                if is_heading:
+                    if in_paragraph:
+                        count += 1
+                    count += 1
+                    in_paragraph = False
+                    continue
+            if not in_paragraph:
+                count += 1
+                in_paragraph = True
+        if in_paragraph:
+            count += 1
+        return count
 
     def _update_stats(self) -> None:
         en_text = self.left_editor.toPlainText()
@@ -279,22 +335,11 @@ class ParallelEditor(QMainWindow):
         en_chars = len(en_text)
         ru_chars = len(ru_text)
 
-        en_paras = 0
-        ru_paras = 0
+        en_paras = self._count_paragraphs(en_text)
+        ru_paras = self._count_paragraphs(ru_text)
         completion = 0
-
-        if hasattr(self, "structure_checker"):
-            en_paras_list = self.structure_checker.parser.parse(en_text)
-            ru_paras_list = self.structure_checker.parser.parse(ru_text)
-            en_paras = sum(1 for p in en_paras_list if not p.is_empty)
-            ru_paras = sum(1 for p in ru_paras_list if not p.is_empty)
-            if en_paras > 0:
-                completion = min(int(ru_paras / en_paras * 100), 100)
-        else:
-            en_paras = sum(1 for line in en_text.split("\n") if line.strip())
-            ru_paras = sum(1 for line in ru_text.split("\n") if line.strip())
-            if en_paras > 0:
-                completion = min(int(ru_paras / en_paras * 100), 100)
+        if en_paras > 0:
+            completion = min(int(ru_paras / en_paras * 100), 100)
 
         stats = (
             f"Оригинал: {en_words:,} слов · {en_chars:,} зн. · {en_paras} абз.  |  "
@@ -339,7 +384,7 @@ class ParallelEditor(QMainWindow):
                 self.right_editor.editor_idx, problem.ru_pos, True
             )
 
-    def _schedule_structure_check(self) -> None:
+    def _schedule_structure_check(self, *_args) -> None:
         self._structure_check_timer.start()
 
     def _run_structure_check(self) -> None:
@@ -1023,16 +1068,20 @@ class ParallelEditor(QMainWindow):
             else self._ru_path
         )
 
+        en_text = ""
         if en_path and en_path.exists():
-            self.left_editor.setPlainText(en_path.read_text(encoding="utf-8"))
+            en_text = en_path.read_text(encoding="utf-8")
+            self.left_editor.setPlainText(en_text)
             self._en_path = en_path
             self.left_editor.document().setModified(False)
         else:
             self.left_editor.setPlainText("")
             self.left_editor.document().setModified(False)
 
+        ru_text = ""
         if ru_path and ru_path.exists():
-            self.right_editor.setPlainText(ru_path.read_text(encoding="utf-8"))
+            ru_text = ru_path.read_text(encoding="utf-8")
+            self.right_editor.setPlainText(ru_text)
             self._ru_path = ru_path
             self.right_editor.document().setModified(False)
         else:
@@ -1042,8 +1091,10 @@ class ParallelEditor(QMainWindow):
         self.left_editor._syncing = False
         self.right_editor._syncing = False
         self._update_file_labels()
-        self.left_outline.rebuild(self.left_editor.toPlainText())
-        self.right_outline.rebuild(self.right_editor.toPlainText())
+        self.left_outline.rebuild(en_text)
+        self.right_outline.rebuild(ru_text)
+        self._outline_timer_en.stop()
+        self._outline_timer_ru.stop()
         self._restore_current_positions()
         self._refresh_disk_fingerprints()
         self._update_file_watcher()
@@ -1052,6 +1103,7 @@ class ParallelEditor(QMainWindow):
         self._update_title()
         self.statusBar().showMessage("Файлы загружены", 2000)
         self._update_stats()
+        self._stats_timer.stop()
 
     def _save_files(self) -> None:
         if not self.current_file_base and not self._en_path:
@@ -1352,13 +1404,18 @@ class ParallelEditor(QMainWindow):
         self._refresh_disk_fingerprint(side)
         self._update_file_watcher()
         outline.rebuild(text)
+        if side == "en":
+            self._outline_timer_en.stop()
+        else:
+            self._outline_timer_ru.stop()
         self._update_active_heading(editor, outline)
         self._update_outline_status(
-            self.left_collapsible if side == "en" else self.right_collapsible, text
+            outline, self.left_collapsible if side == "en" else self.right_collapsible
         )
         self._update_file_labels()
         self._update_title()
         self._update_stats()
+        self._stats_timer.stop()
         return True
 
     def _prompt_reload_external(self, side: str) -> None:
@@ -1398,17 +1455,18 @@ class ParallelEditor(QMainWindow):
         text = self.left_editor.toPlainText()
         self.left_outline.rebuild(text)
         self._update_active_heading(self.left_editor, self.left_outline)
-        self._update_outline_status(self.left_collapsible, text)
+        self._update_outline_status(self.left_outline, self.left_collapsible)
 
     def _rebuild_right_outline(self) -> None:
         text = self.right_editor.toPlainText()
         self.right_outline.rebuild(text)
         self._update_active_heading(self.right_editor, self.right_outline)
-        self._update_outline_status(self.right_collapsible, text)
+        self._update_outline_status(self.right_outline, self.right_collapsible)
 
-    def _update_outline_status(self, collapsible: CollapsibleWidget, text: str) -> None:
-        count = len(list(HeadingOutline._ATX_HEADING_RE.finditer(text)))
-        count += len(list(HeadingOutline._BOLD_HEADING_RE.finditer(text)))
+    def _update_outline_status(
+        self, outline: HeadingOutline, collapsible: CollapsibleWidget
+    ) -> None:
+        count = outline.heading_count()
         if count == 0:
             collapsible.set_status("нет заголовков", "#888888")
         else:

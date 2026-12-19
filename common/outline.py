@@ -81,6 +81,10 @@ class HeadingOutline(QListWidget):
                 """
             )
 
+    def heading_count(self) -> int:
+        """Количество заголовков в текущем оглавлении."""
+        return len(self._headings)
+
     def rebuild(self, text: str) -> None:
         """Пересобрать список заголовков из текста документа."""
         new_headings: list[tuple[int, int, str]] = []

@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -87,6 +86,13 @@ class MarkdownEditor(QMainWindow):
         self._outline_timer.setInterval(1000)
         self._outline_timer.timeout.connect(self._rebuild_outline)
 
+        # Debounce для статистики: полный проход по тексту на файлах
+        # в сотни тысяч строк занимает сотни миллисекунд.
+        self._stats_timer = QTimer()
+        self._stats_timer.setSingleShot(True)
+        self._stats_timer.setInterval(400)
+        self._stats_timer.timeout.connect(self._update_text_stats)
+
         # Отслеживание изменений файла на диске другой программой.
         self._disk_fingerprint: str | None = None
         self._file_watcher = QFileSystemWatcher(self)
@@ -118,7 +124,7 @@ class MarkdownEditor(QMainWindow):
         root.addWidget(self.collapsible, 0)
         root.addWidget(self.editor, 1)
 
-        self.editor.textChanged.connect(self._on_text_changed)
+        self.editor.document().contentsChange.connect(self._on_text_changed)
         self.editor.document().modificationChanged.connect(self._on_document_modified)
         self.editor.cursorPositionChanged.connect(self._update_active_heading)
         self.outline.heading_activated.connect(self._goto_heading)
@@ -240,7 +246,7 @@ class MarkdownEditor(QMainWindow):
         status_bar.addPermanentWidget(self._lbl_reading_time)
 
         self.editor.cursorPositionChanged.connect(self._update_position_info)
-        self.editor.textChanged.connect(self._update_text_stats)
+        self.editor.document().contentsChange.connect(self._schedule_stats_update)
 
         self._update_status_bar_theme()
         self._update_position_info()
@@ -276,14 +282,17 @@ class MarkdownEditor(QMainWindow):
         col = cursor.columnNumber() + 1
         self._lbl_position.setText(f"Строка {line}, Столбец {col}")
 
+    def _schedule_stats_update(self, *_args) -> None:
+        self._stats_timer.start()
+
     def _update_text_stats(self) -> None:
         text = self.editor.toPlainText()
 
         total_chars = len(text)
-        chars_no_spaces = len(text.replace(" ", "").replace("\n", "").replace("\t", ""))
-
-        words = [w for w in re.split(r"[\s\n\r\t]+", text) if w]
-        word_count = len(words)
+        chars_no_spaces = (
+            total_chars - text.count(" ") - text.count("\n") - text.count("\t")
+        )
+        word_count = len(text.split())
 
         reading_minutes = max(1, round(word_count / 200)) if word_count > 0 else 0
 
@@ -416,6 +425,7 @@ class MarkdownEditor(QMainWindow):
 
         self._update_title()
         self.outline.rebuild(new_text)
+        self._outline_timer.stop()
         self._update_active_heading()
         self.statusBar().showMessage("Текст исправлен", 4000)
 
@@ -515,7 +525,7 @@ class MarkdownEditor(QMainWindow):
 
     # --- События документа --------------------------------------------
 
-    def _on_text_changed(self) -> None:
+    def _on_text_changed(self, *_args) -> None:
         self._outline_timer.start()
         self._update_title()
 
@@ -568,9 +578,11 @@ class MarkdownEditor(QMainWindow):
 
     def _load_file(self) -> None:
         if self._file_path and self._file_path.exists():
-            self.editor.setPlainText(self._file_path.read_text(encoding="utf-8"))
+            text = self._file_path.read_text(encoding="utf-8")
+            self.editor.setPlainText(text)
             self.editor.document().setModified(False)
-            self.outline.rebuild(self.editor.toPlainText())
+            self.outline.rebuild(text)
+            self._outline_timer.stop()
             self._update_active_heading()
             self._update_title()
             self.statusBar().showMessage(f"Открыт: {self._file_path.name}", 2000)
@@ -578,6 +590,7 @@ class MarkdownEditor(QMainWindow):
             self.editor.setPlainText("")
             self.editor.document().setModified(False)
             self.outline.rebuild("")
+            self._outline_timer.stop()
             self._update_title()
         self._refresh_disk_fingerprint()
         self._update_file_watcher()
@@ -803,14 +816,12 @@ class MarkdownEditor(QMainWindow):
     # --- Оглавление ---------------------------------------------------
 
     def _rebuild_outline(self) -> None:
-        text = self.editor.toPlainText()
-        self.outline.rebuild(text)
+        self.outline.rebuild(self.editor.toPlainText())
         self._update_active_heading()
-        self._update_outline_status(self.collapsible, text)
+        self._update_outline_status(self.collapsible)
 
-    def _update_outline_status(self, collapsible: CollapsibleWidget, text: str) -> None:
-        count = len(list(HeadingOutline._ATX_HEADING_RE.finditer(text)))
-        count += len(list(HeadingOutline._BOLD_HEADING_RE.finditer(text)))
+    def _update_outline_status(self, collapsible: CollapsibleWidget) -> None:
+        count = self.outline.heading_count()
         if count == 0:
             collapsible.set_status("нет заголовков", "#888888")
         else:

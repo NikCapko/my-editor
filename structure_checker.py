@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
@@ -48,6 +49,10 @@ class StructureProblem:
     ru_pos: int | None = None
 
 
+class CheckCancelled(Exception):
+    """Проверка структуры отменена."""
+
+
 class MarkdownParagraphParser:
     """Парсер Markdown-абзацев."""
 
@@ -55,9 +60,16 @@ class MarkdownParagraphParser:
     _LIST_ITEM_RE = re.compile(r"^(\s*[-*+]|\s*\d+\.)\s+.+$")
     _CODE_BLOCK_RE = re.compile(r"^```")
     _EMPTY_LINE_RE = re.compile(r"^\s*$")
+    _CANCEL_CHECK_LINES = 512
 
-    def parse(self, text: str) -> list[Paragraph]:
-        """Разбить текст на абзацы."""
+    def parse(
+        self, text: str, cancelled: Callable[[], bool] | None = None
+    ) -> list[Paragraph]:
+        """Разбить текст на абзацы.
+
+        ``cancelled`` — необязательный предикат; если он вернёт True,
+        разбор прерывается исключением :class:`CheckCancelled`.
+        """
         paragraphs: list[Paragraph] = []
         lines = text.split("\n")
         current_para_lines: list[str] = []
@@ -91,6 +103,12 @@ class MarkdownParagraphParser:
             current_para_lines = []
 
         for line_idx, line in enumerate(lines):
+            if (
+                cancelled is not None
+                and line_idx % self._CANCEL_CHECK_LINES == 0
+                and cancelled()
+            ):
+                raise CheckCancelled
             line_len = len(line) + 1
 
             if self._CODE_BLOCK_RE.match(line):
@@ -173,13 +191,15 @@ class StructureChecker:
         en_text: str,
         ru_text: str,
         filters: dict[ProblemType, bool] | None = None,
+        cancelled: Callable[[], bool] | None = None,
     ) -> list[StructureProblem]:
         """Проверить структуру и вернуть список проблем.
 
         filters — словарь {тип_проблемы: показывать_или_нет}
+        cancelled — необязательный предикат отмены разбора.
         """
-        en_paras = self.parser.parse(en_text)
-        ru_paras = self.parser.parse(ru_text)
+        en_paras = self.parser.parse(en_text, cancelled)
+        ru_paras = self.parser.parse(ru_text, cancelled)
 
         en_non_empty = [p for p in en_paras if not p.is_empty]
         ru_non_empty = [p for p in ru_paras if not p.is_empty]
@@ -274,6 +294,7 @@ class StructureCheckWorker(QObject):
 
     finished = Signal(list)  # list[StructureProblem]
     started = Signal()
+    done = Signal()  # emitted always, even when cancelled
 
     def __init__(self, checker: StructureChecker):
         super().__init__()
@@ -301,16 +322,31 @@ class StructureCheckWorker(QObject):
 
     def run(self) -> None:
         """Выполнить проверку."""
-        self.started.emit()
-        if self._cancelled:
-            return
-        problems = self.checker.check(self._en_text, self._ru_text, self._filters)
-        if not self._cancelled:
-            self.finished.emit(problems)
+        try:
+            self.started.emit()
+            if self._cancelled:
+                return
+            try:
+                problems = self.checker.check(
+                    self._en_text,
+                    self._ru_text,
+                    self._filters,
+                    cancelled=lambda: self._cancelled,
+                )
+            except CheckCancelled:
+                return
+            if not self._cancelled:
+                self.finished.emit(problems)
+        finally:
+            self.done.emit()
 
 
 class StructureCheckThread(QObject):
-    """Менеджер потоков для фоновой проверки структуры."""
+    """Менеджер потоков для фоновой проверки структуры.
+
+    Проверки не выполняются параллельно: если проверка уже идёт, новые
+    тексты запоминаются и проверяются сразу после её завершения.
+    """
 
     finished = Signal(list)  # list[StructureProblem]
     started = Signal()
@@ -320,6 +356,7 @@ class StructureCheckThread(QObject):
         self.checker = checker
         self._thread: QThread | None = None
         self._worker: StructureCheckWorker | None = None
+        self._pending: tuple[str, str, dict[ProblemType, bool] | None] | None = None
 
     def check(
         self,
@@ -327,48 +364,61 @@ class StructureCheckThread(QObject):
         ru_text: str,
         filters: dict[ProblemType, bool] | None = None,
     ) -> None:
-        """Запустить проверку в новом потоке."""
-        # Отменить предыдущий воркер
-        if self._worker:
-            self._worker.cancel()
-
-        # Дождаться завершения предыдущего потока
+        """Запустить проверку; если идёт — перезапустить после неё."""
         if self._thread is not None and self._thread.isRunning():
-            self._thread.quit()
-            self._thread.wait(1000)
-            self._thread = None  # ← обнуляем после wait
+            self._pending = (en_text, ru_text, filters)
+            if self._worker is not None:
+                # Текущая проверка устарела — прекращаем её пораньше.
+                self._worker.cancel()
+            return
+        self._start(en_text, ru_text, filters)
 
-        # Создать новый воркер и поток
-        self._worker = StructureCheckWorker(self.checker)
-        self._worker.set_texts(en_text, ru_text, filters)
+    def _start(
+        self,
+        en_text: str,
+        ru_text: str,
+        filters: dict[ProblemType, bool] | None,
+    ) -> None:
+        self._pending = None
+        worker = StructureCheckWorker(self.checker)
+        worker.set_texts(en_text, ru_text, filters)
 
-        self._thread = QThread()
-        self._worker.moveToThread(self._thread)
+        thread = QThread()
+        worker.moveToThread(thread)
 
-        # Подключить сигналы
-        self._thread.started.connect(self._worker.run)
-        self._worker.started.connect(self.started)
-        self._worker.finished.connect(self.finished)
+        thread.started.connect(worker.run)
+        worker.started.connect(self.started)
+        worker.finished.connect(self.finished)
 
-        # Очистка после завершения
-        self._worker.finished.connect(self._thread.quit)
-        self._worker.finished.connect(self._worker.deleteLater)
-        self._thread.finished.connect(self._thread.deleteLater)
-        self._thread.finished.connect(self._cleanup_thread)  # ← обнулить ссылку
+        # Поток завершается всегда, даже если проверку отменили.
+        worker.done.connect(thread.quit)
+        worker.done.connect(worker.deleteLater)
+        thread.finished.connect(self._on_thread_finished)
 
-        # Запустить
-        self._thread.start()
+        self._worker = worker
+        self._thread = thread
+        thread.start()
 
-    def _cleanup_thread(self) -> None:
-        """Обнулить ссылку на поток после завершения."""
-        self._thread = None
-        self._worker = None
+    def _on_thread_finished(self) -> None:
+        thread = self.sender()
+        if thread is not None:
+            # Дожидаемся полной остановки, чтобы не удалить QThread раньше
+            # времени (иначе Qt падает с "Destroyed while running").
+            thread.wait()
+        if thread is None or thread is self._thread:
+            self._thread = None
+            self._worker = None
+        if self._thread is None and self._pending is not None:
+            en_text, ru_text, filters = self._pending
+            self._pending = None
+            self._start(en_text, ru_text, filters)
 
     def cancel(self) -> None:
-        """Отменить текущую проверку."""
-        if self._worker:
+        """Отменить текущую и отложенную проверки."""
+        self._pending = None
+        if self._worker is not None:
             self._worker.cancel()
-        if self._thread is not None and self._thread.isRunning():
-            self._thread.quit()
-            self._thread.wait(1000)
-            self._thread = None
+        thread = self._thread
+        if thread is not None and thread.isRunning():
+            thread.quit()
+            thread.wait()
