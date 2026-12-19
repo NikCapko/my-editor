@@ -10,5 +10,5 @@ TryExec=@BINDIR@/paraline_qt
 Icon=paraline_qt
 Terminal=false
 Categories=Utility;TextEditor;
-MimeType=text/markdown;text/x-markdown;
+MimeType=application/x-en-markdown;application/x-ru-markdown;text/markdown;text/x-markdown;
 StartupNotify=true

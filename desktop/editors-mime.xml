@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  MIME-типы, которые открывают приложения этого проекта, с иконками
+  приложений. Имена иконок совпадают с Icon= в .desktop-файлах:
+  md_editor_qt, metadata_editor_qt, paraline_qt (приложение) и
+  paraline_en_qt / paraline_ru_qt (иконки файлов пары).
+-->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+
+  <!-- Метаданные книги -> Metadata Editor -->
+  <mime-type type="application/x-bnf">
+    <comment>Book metadata</comment>
+    <comment xml:lang="ru">Метаданные книги</comment>
+    <glob pattern="*.bnf"/>
+    <icon name="metadata_editor_qt"/>
+  </mime-type>
+
+  <!-- Пара «оригинал/перевод» -> Parallel Editor -->
+  <mime-type type="application/x-en-markdown">
+    <comment>Parallel Editor — original (en)</comment>
+    <comment xml:lang="ru">Parallel Editor — оригинал (en)</comment>
+    <glob pattern="*.en.md"/>
+    <icon name="paraline_en_qt"/>
+  </mime-type>
+
+  <mime-type type="application/x-ru-markdown">
+    <comment>Parallel Editor — translation (ru)</comment>
+    <comment xml:lang="ru">Parallel Editor — перевод (ru)</comment>
+    <glob pattern="*.ru.md"/>
+    <icon name="paraline_ru_qt"/>
+  </mime-type>
+
+  <!-- Обычный Markdown -> Markdown Editor (переопределяем только иконку) -->
+  <mime-type type="text/markdown">
+    <icon name="md_editor_qt"/>
+  </mime-type>
+
+  <mime-type type="text/x-markdown">
+    <icon name="md_editor_qt"/>
+  </mime-type>
+
+</mime-info>
