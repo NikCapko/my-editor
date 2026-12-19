@@ -180,6 +180,12 @@ class TagChip(QWidget):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
         self._hover = False
+        self._theme = "light"
+        self._update_style()
+
+    def set_theme(self, theme: str) -> None:
+        """Применить тему к цветам тега."""
+        self._theme = theme
         self._update_style()
 
     def _update_style(self):
@@ -192,6 +198,9 @@ class TagChip(QWidget):
         if self.selected:
             bg = QColor("#1557b0") if self._hover else QColor("#1a73e8")
             fg = QColor("white")
+        elif self._theme == "dark":
+            bg = QColor("#4a4a4a") if self._hover else QColor("#3c3c3c")
+            fg = QColor("#dddddd")
         else:
             bg = QColor("#d0d0d0") if self._hover else QColor("#e0e0e0")
             fg = QColor("#333")
@@ -244,9 +253,11 @@ class MetadataDialog(QDialog):
         file_base_name: str = "",
         default_lang: str = "ru",
         show_orig_name: bool = False,
+        theme: str = "light",
     ):
         super().__init__(parent)
         self._default_lang = default_lang
+        self._theme = theme
         self.setWindowTitle("Метаданные книги (.bnf)")
         self.setMinimumWidth(1100)
         self.setMinimumHeight(820 if show_orig_name else 800)
@@ -287,7 +298,6 @@ class MetadataDialog(QDialog):
 
         self.lang_edit = QLineEdit(default_lang)
         self.lang_edit.setReadOnly(True)
-        self.lang_edit.setStyleSheet("background: #f0f0f0; color: #555;")
         self.lang_edit.setToolTip(f"Пока фиксированное значение {default_lang}")
         form.addRow("Язык:", self.lang_edit)
 
@@ -348,6 +358,18 @@ class MetadataDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+        self.set_theme(theme)
+
+    def set_theme(self, theme: str) -> None:
+        """Применить тему к цветам диалога и его виджетам."""
+        self._theme = theme
+        if theme == "dark":
+            self.lang_edit.setStyleSheet("background: #2d2d30; color: #aaaaaa;")
+        else:
+            self.lang_edit.setStyleSheet("background: #f0f0f0; color: #555;")
+        for chip in self._tag_chips.values():
+            chip.set_theme(theme)
+
     def keyPressEvent(self, event):
         if (
             event.modifiers() == Qt.KeyboardModifier.ControlModifier
@@ -366,6 +388,7 @@ class MetadataDialog(QDialog):
             return
 
         chip = TagChip(tag, selected)
+        chip.set_theme(self._theme)
         chip.clicked.connect(self._on_tag_clicked)
         self._tag_chips[tag] = chip
         self.tags_flow.addWidget(chip)

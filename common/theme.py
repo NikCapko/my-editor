@@ -34,6 +34,7 @@ def apply_app_theme(theme: str) -> None:
         palette.setColor(QPalette.ColorRole.Link, QColor(42, 130, 218))
         palette.setColor(QPalette.ColorRole.Highlight, QColor(42, 130, 218))
         palette.setColor(QPalette.ColorRole.HighlightedText, QColor(35, 35, 35))
+        palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(150, 150, 150))
         palette.setColor(
             QPalette.ColorGroup.Disabled,
             QPalette.ColorRole.Text,

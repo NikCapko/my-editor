@@ -1127,6 +1127,7 @@ class ParallelEditor(QMainWindow):
             file_base_name=file_base_name,
             default_lang="en-ru",
             show_orig_name=True,
+            theme=self._current_theme,
         )
         self.dlg.finished.connect(self._on_dialog_finished)
         self.dlg.show()
