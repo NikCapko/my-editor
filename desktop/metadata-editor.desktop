@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Metadata Editor
+Name[ru]=Metadata Editor
+Comment=Edit book metadata (.bnf)
+Comment[ru]=Редактор метаданных книги (.bnf)
+Exec=@BINDIR@/metadata_editor_qt %f
+TryExec=@BINDIR@/metadata_editor_qt
+Icon=metadata_editor_qt
+Terminal=false
+Categories=Utility;
+MimeType=application/x-bnf;text/markdown;text/x-markdown;
+StartupNotify=true

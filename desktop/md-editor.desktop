@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Markdown Editor
+Name[ru]=Markdown Editor
+Comment=Edit Markdown documents
+Comment[ru]=Редактор Markdown
+Exec=@BINDIR@/md_editor_qt %f
+TryExec=@BINDIR@/md_editor_qt
+Icon=md_editor_qt
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/markdown;text/x-markdown;
+StartupNotify=true

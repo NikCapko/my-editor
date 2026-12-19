@@ -4,11 +4,13 @@
 
 ## Что это
 
-Два настольных Qt-приложения (PySide6) в одном репозитории:
+Три настольных Qt-приложения (PySide6) в одном репозитории:
 
 - **Markdown Editor** — однопанельный редактор Markdown (`md_editor.py`).
 - **Parallel Editor** — две синхронизированные панели «оригинал / перевод»
   с проверкой структуры (`parallel_editor.py`).
+- **Metadata Editor** — отдельный редактор метаданных `.bnf`
+  (`metadata_editor.py`), переиспользует `MetadataDialog`.
 
 Общая логика живёт в пакете `common/`. Entry-скрипты — тонкие: разметка окна,
 меню, связывание сигналов. Всё переиспользуемое идёт в `common/`.
@@ -59,8 +61,10 @@ QT_QPA_PLATFORM=offscreen timeout 8 .venv/bin/python parallel_editor.py
 ```
 md_editor.py            entry: Markdown Editor (class MarkdownEditor)
 parallel_editor.py      entry: Parallel Editor (class ParallelEditor)
+metadata_editor.py      entry: Metadata Editor (правка .bnf)
 structure_checker.py    разбор markdown на абзацы и поиск расхождений
 structure_panel.py      виджет-список проблем структуры
+desktop/                .desktop-ярлыки и MIME-тип application/x-bnf
 common/
     app.py                  QApplication с обработкой QFileOpenEvent (macOS)
     editor.py               CodeEditor: QPlainTextEdit + клавиатурные команды
@@ -77,8 +81,9 @@ common/
     settings_dialog.py      диалог размера шрифта
     text_corrector.py       нормализация markdown (REPLACEMENTS + regex)
     theme.py                apply_app_theme: палитра + QSS
-build.py                сборка через PyInstaller (--app md|parallel)
+build.py                сборка через PyInstaller (--app md|parallel|meta)
 build.sh                сборка + установка бинарника в ~/bin
+install.sh              установка приложений, ярлыков и ассоциаций (XDG)
 ```
 
 Разделение ответственности: `common/` ничего не знает о конкретном окне;

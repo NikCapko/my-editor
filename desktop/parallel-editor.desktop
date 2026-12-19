@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Parallel Editor
+Name[ru]=Parallel Editor
+Comment=Two-pane original/translation Markdown editor
+Comment[ru]=Двухпанельный редактор «оригинал/перевод»
+Exec=@BINDIR@/paraline_qt %f
+TryExec=@BINDIR@/paraline_qt
+Icon=paraline_qt
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/markdown;text/x-markdown;
+StartupNotify=true

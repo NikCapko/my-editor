@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Сборка автономных бинарников Markdown Editor / Parallel Editor через PyInstaller.
+"""Сборка автономных бинарников Markdown Editor / Parallel Editor / Metadata Editor через PyInstaller.
 
 Оба приложения живут в одном репозитории и используют общий пакет ``common``.
 Скрипт выбирает, какое из них собрать, через ``--app``:
@@ -7,6 +7,7 @@
     python build.py                   # интерактивный выбор приложения
     python build.py --app md          # Markdown Editor
     python build.py --app parallel    # Parallel Editor
+    python build.py --app meta        # Metadata Editor
 
 Скрипт собирает приложение под текущую ОС:
   macOS   — dist/<APP_NAME>.app
@@ -67,6 +68,15 @@ APPS: dict[str, AppConfig] = {
         icon_png="icon/parallel_editor.png",
         icon_ico="icon/parallel_editor.ico",
         description="Parallel Editor",
+    ),
+    "meta": AppConfig(
+        key="meta",
+        app_name="MetadataEditor",
+        bundle_id="com.paralline.metadata-editor",
+        entry="metadata_editor.py",
+        icon_png="icon/full-icon.png",
+        icon_ico="icon/metadata_editor.ico",
+        description="Metadata Editor",
     ),
 }
 
@@ -225,13 +235,13 @@ def _choose_app() -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Сборка Markdown Editor / Parallel Editor"
+        description="Сборка Markdown Editor / Parallel Editor / Metadata Editor"
     )
     parser.add_argument(
         "--app",
         choices=sorted(APPS),
         default=None,
-        help="какое приложение собирать (md или parallel); "
+        help="какое приложение собирать (md, parallel или meta); "
         "если не указано — спросим интерактивно",
     )
     parser.add_argument(
