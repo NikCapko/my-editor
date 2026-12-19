@@ -907,7 +907,10 @@ class ParallelEditor(QMainWindow):
             if abs(diff) > 5:
                 line_height = target_rect.height() if target_rect.height() > 0 else 16
                 scrollbar = target.verticalScrollBar()
-                scroll_units = int(diff / line_height)
+                # Округляем, а не отбрасываем дробную часть: иначе при большом
+                # расхождении панель останавливается на строку раньше нужной
+                # и выравнивается только после повторного клика.
+                scroll_units = int(round(diff / line_height))
                 scrollbar.setValue(scrollbar.value() - scroll_units)
         target._syncing = False
         self.statusBar().showMessage(f"Строка {para_idx + 1} выровнена", 2500)
